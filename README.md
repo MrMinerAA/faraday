@@ -19,19 +19,25 @@ validates with guest requests only.
 
 ## Silverwave registry maintenance
 
-This fork retains the Faraday registry and upstream validation rules. Enable
-GitHub Actions in the fork and run **Probe YouTube Player** on `master` with
-`validate_current` checked. This validates the existing current player using
-guest requests and does not write a registry entry during the validation step.
+GitHub-hosted guest requests can be blocked by YouTube's login requirement.
+To avoid storing personal session credentials or publishing unverified configs,
+the fork can stage the existing [upstream validated registry](https://github.com/MetrolistGroup/faraday)
+for review.
 
-The probe checks for rotations hourly and also supports manual runs. It uses
-GitHub's built-in workflow token; no Discord webhook, personal YouTube session
-cookie or additional access token is required. New entries are committed only
-after the existing two-stream validation and artifact checks pass. Guest
-requests can fail on a hosted runner; a failed validation does not publish a
-new config. Keep Silverwave on its existing registry until a fork probe passes.
+Enable GitHub Actions in the fork and manually run **Preview validated registry update**
+on `master`. The workflow reads only registry data from one upstream commit.
+It rejects older registries, unvalidated player records, unexpected files
+and oversized data, and runs Faraday's existing artifact verifier before
+uploading an artifact for review. The workflow has read-only repository
+permissions and does not update the default branch. The artifact's
+`upstream-source.json` records the source commit. No upstream code executes
+during validation. The registry data depends on upstream maintenance; GitHub
+release assets are not included.
 
-Upstream: [MetrolistGroup/faraday](https://github.com/MetrolistGroup/faraday).
+**Probe YouTube Player (guest diagnostic)** remains a manual, read-only
+workflow. A guest login failure there does not affect the registry sync.
+Keep Silverwave on its existing registry until the staged update passes and
+has been reviewed and published in the fork.
 
 ## Used by
 
