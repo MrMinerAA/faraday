@@ -1,6 +1,8 @@
 name: Probe YouTube Player
 
 "on":
+  schedule:
+    - cron: "17 * * * *"
   repository_dispatch:
     types: [faraday-player-cron]
   workflow_dispatch:
@@ -9,6 +11,10 @@ name: Probe YouTube Player
         description: Optional comma-separated regional player hashes
         required: false
         type: string
+      validate_current:
+        description: Validate the current registry entry with guest requests (no write)
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -19,13 +25,13 @@ concurrency:
 
 jobs:
   probe:
+    if: github.repository == 'MrMinerAA/faraday' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          token: ${{ secrets.FARADAY_RELEASE_TOKEN || github.token }}
           fetch-depth: 0
 
       - name: Setup Deno
@@ -36,27 +42,27 @@ jobs:
       - name: Cache dependencies
         run: deno cache --frozen src/*.ts scripts/*.ts test/*.ts test/integration/*.ts
 
+      - name: Validate current registry entry
+        if: github.event_name == 'workflow_dispatch' && inputs.validate_current
+        shell: bash
+        run: |
+          player_hash=$(jq -er '.current.playerHash' registry/player-registry.json)
+          [[ "$player_hash" =~ ^[a-f0-9]{8}$ ]]
+          entry=$(jq -ce --arg hash "$player_hash" '
+            [.players | to_entries[] |
+              select(.key == $hash or (((.value.aliases // []) | index($hash)) != null)) |
+              .value] | if length == 1 then .[0] else error("Missing or ambiguous registry entry") end
+          ' registry/player_configs.json)
+          sig=$(jq -er '.sig' <<< "$entry")
+          n_class=$(jq -er '.nClass' <<< "$entry")
+          deno task --frozen player:validate -- "$player_hash" --sig "$sig" --n-class "$n_class"
+
       - name: Detect new player
         id: detect-player
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           PROBE_CHECK_ONLY: "1"
           PLAYER_HASHES: ${{ github.event.client_payload.player_hashes || inputs.player_hashes || '' }}
         run: deno task --frozen probe:player
-
-      - name: Verify required secrets
-        if: steps.detect-player.outputs.new_player == 'true'
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          YT_COOKIE: ${{ secrets.YT_COOKIE }}
-          YT_VISITOR_DATA: ${{ secrets.YT_VISITOR_DATA }}
-        run: |
-          test -n "${DISCORD_WEBHOOK_URL}" || { echo "::error::DISCORD_WEBHOOK_URL is required"; exit 1; }
-          test -n "${YT_VISITOR_DATA}" || { echo "::error::YT_VISITOR_DATA is required"; exit 1; }
-          case "${YT_COOKIE}" in
-            *SAPISID=*) ;;
-            *) echo "::error::YT_COOKIE must include SAPISID"; exit 1 ;;
-          esac
 
       - name: Verify
         if: steps.detect-player.outputs.new_player == 'true'
@@ -66,9 +72,6 @@ jobs:
         if: steps.detect-player.outputs.new_player == 'true'
         id: probe-player
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          YT_COOKIE: ${{ secrets.YT_COOKIE }}
-          YT_VISITOR_DATA: ${{ secrets.YT_VISITOR_DATA }}
           PLAYER_HASHES: ${{ steps.detect-player.outputs.probe_player_hashes }}
           CURRENT_PLAYER_HASH: ${{ steps.detect-player.outputs.current_player_hash }}
         run: deno task --frozen probe:player
@@ -91,12 +94,14 @@ jobs:
       - name: Create player release
         if: steps.probe-player.outputs.processed_player == 'true'
         env:
-          GH_TOKEN: ${{ secrets.FARADAY_RELEASE_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
+          PROCESSED_HASHES: ${{ steps.probe-player.outputs.processed_player_hashes }}
         run: |
           CONFIG_PATH="registry/player_configs.json"
           test -f "${CONFIG_PATH}"
-          IFS=',' read -ra PLAYER_HASHES <<< "${{ steps.probe-player.outputs.processed_player_hashes }}"
+          IFS=',' read -ra PLAYER_HASHES <<< "${PROCESSED_HASHES}"
           for PLAYER_HASH in "${PLAYER_HASHES[@]}"; do
+            [[ "$PLAYER_HASH" =~ ^[a-f0-9]{8}$ ]]
             TAG="player-${PLAYER_HASH}"
             RELEASE_PATH="registry/releases/${PLAYER_HASH}.json"
             PLAYER_URL="https://www.youtube.com/s/player/${PLAYER_HASH}/player_ias.vflset/en_GB/base.js"
