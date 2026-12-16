@@ -1,4 +1,4 @@
-name: Preview validated registry update
+name: Propose validated registry update
 
 "on":
   workflow_dispatch:
@@ -55,3 +55,68 @@ jobs:
           path: ${{ runner.temp }}/faraday-candidate/
           if-no-files-found: error
           retention-days: 7
+
+  propose:
+    # Only an explicit manual run on this fork's default branch may write.
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'MrMinerAA/faraday' && github.ref == 'refs/heads/master'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout reviewed workflow revision
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Download verified registry
+        uses: actions/download-artifact@v5
+        with:
+          name: verified-registry
+          path: ${{ runner.temp }}/faraday-candidate
+
+      - name: Open update pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/faraday-candidate"
+          source_commit=$(jq -er '.commit' "$candidate/upstream-source.json")
+          [[ "$source_commit" =~ ^[a-f0-9]{40}$ ]]
+          [[ $(jq -er '.repository' "$candidate/upstream-source.json") == 'https://github.com/MetrolistGroup/faraday' ]]
+
+          # Do not create a proposal from a stale workflow checkout.
+          master_head=$(git ls-remote --exit-code origin refs/heads/master | cut -f1)
+          [[ "$master_head" == "$GITHUB_SHA" ]]
+
+          rsync -a --delete "$candidate/" registry/
+          git add -- registry/
+          if git diff --cached --quiet -- registry/ ':!registry/upstream-source.json'; then
+            echo "Registry data already current; nothing to propose."
+            exit 0
+          fi
+
+          branch="registry/upstream-$source_commit"
+          existing=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json url --jq '.[0].url // empty')
+          if [[ -n "$existing" ]]; then
+            echo "Update already proposed: $existing"
+            exit 0
+          fi
+
+          # Never overwrite any existing branch, even after a failed PR attempt.
+          if [[ -n $(git ls-remote --heads origin "refs/heads/$branch") ]]; then
+            echo "::error::An update branch already exists. Review it and open a PR manually, or delete it before retrying."
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -m "Update validated registry from upstream ${source_commit:0:12}"
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base master --head "$branch" \
+            --title "Update validated registry (${source_commit:0:12})" \
+            --body "Manually requested registry update from MetrolistGroup/faraday@$source_commit. Registry format, release metadata, and upstream validation status passed the validation job in this workflow. No upstream code was run. Review and merge manually; no automatic merge is configured."
