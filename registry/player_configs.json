@@ -4879,6 +4879,38 @@
         "34140c5a",
         "35639e8a"
       ]
+    },
+    "3071538c": {
+      "sig": "qm(1,1941,INPUT)",
+      "nClass": "ro",
+      "sts": 20802,
+      "aliases": [
+        "75eabf07"
+      ]
+    },
+    "32ecd6ef": {
+      "sig": "Eu(1,1941,INPUT)",
+      "nClass": "qL",
+      "sts": 20802,
+      "aliases": [
+        "ae204376"
+      ]
+    },
+    "dc35a878": {
+      "sig": "Dp(1,1941,INPUT)",
+      "nClass": "Aj",
+      "sts": 20802,
+      "aliases": [
+        "b3515587"
+      ]
+    },
+    "dfa87582": {
+      "sig": "Dp(1,1941,INPUT)",
+      "nClass": "Aj",
+      "sts": 20802,
+      "aliases": [
+        "5f9e1a4a"
+      ]
     }
   }
 }
